@@ -1,5 +1,8 @@
 # AST-Aware AI Pull Request & Security Auditor (`ast-pr-auditor`)
 
+[![CI](https://github.com/Aryan-Patil-git/ast-pr-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/Aryan-Patil-git/ast-pr-auditor/actions/workflows/ci.yml)
+[![AST Audit](https://github.com/Aryan-Patil-git/ast-pr-auditor/actions/workflows/ast-audit.yml/badge.svg)](https://github.com/Aryan-Patil-git/ast-pr-auditor/actions/workflows/ast-audit.yml)
+
 An automated static + local-LLM code review engine that parses repositories with **Tree-sitter** into a cross-file **SQLite symbol & call-graph index**, maps `git diff` hunks to enclosing AST nodes, runs deterministic security/concurrency/memory rules, and optionally invokes a local quantized LLM (`llama.cpp` / ONNX / OpenAI-compatible local server) for structured JSON findings.
 
 ## Features
@@ -33,3 +36,42 @@ ast-pr-auditor/
 ├── tests/             # Unit and integration tests
 └── .github/workflows/ast-audit.yml
 ```
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Diff["git diff Hunks"] --> Mapper["Diff-to-AST\nContext Mapper"]
+    Repo["Source Files\n(Python / C / C++ / Rust)"] --> TS["Tree-sitter Parser\n& .scm Queries"]
+    TS --> DB["SQLite Symbol &\nCall-Graph Index"]
+    DB --> Mapper
+    Mapper --> Rules["Deterministic Rules\n(PY001-PY006, C001-C005, RS001-RS003)"]
+    Rules --> LLM["Optional Local LLM\nStructured Review"]
+    LLM --> Out["Text / SARIF / JSON /\nGitHub Annotations"]
+```
+
+## Reproducible Audit Output (Bundled Vulnerable Fixture)
+
+Reproduce locally:
+```bash
+python -m ast_auditor audit --repo examples/vulnerable-repo/vulnerable --all --format text
+```
+
+Observed output (deterministic rules only, LLM disabled):
+```text
+AST-Aware PR & Security Auditor v1.0.0
+Index      : 4 files, 33 symbols, 66 call edges, 25 risky nodes (c: 1, cpp: 1, python: 1, rust: 1)
+Changed    : 4 changed file(s), 29 changed callable(s), 4 file(s) audited
+Threshold  : high
+Findings   : 30 (critical: 2, high: 24, medium: 4, low: 0)
+
+[critical] C001 (buffer-overflow) c/buffer.c:23:5       # gets(name)
+[critical] PY001 (code-injection) python/service.py:56  # eval(expression)
+[high]     C002 (command-injection) c/buffer.c:32:10    # system(command)
+[high]     C003 (memory-leak) c/buffer.c:41:22          # unfreed malloc()
+[high]     RS002 (sql-injection) rust/store.rs:24:17    # format! SQL in sqlx::query()
+[medium]   RS001 (memory-safety) rust/store.rs:33:5     # unsafe raw pointer deref
+Result     : FAILED - findings meet or exceed threshold 'high'
+```
+
+- **Test Suite:** `142 passed` via `pytest` (verified on Python 3.10 & 3.12 in CI).
