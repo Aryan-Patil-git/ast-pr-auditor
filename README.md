@@ -75,3 +75,9 @@ Result     : FAILED - findings meet or exceed threshold 'high'
 ```
 
 - **Test Suite:** `142 passed` via `pytest` (verified on Python 3.10 & 3.12 in CI).
+
+## Known Limitations & Future Improvements
+
+- **Intra-procedural vs. full dataflow:** Deterministic rules (`PY001`–`PY006`, `C001`–`C005`, `RS001`–`RS003`) are AST- and call-graph-aware, not full inter-procedural taint analysis; complex aliasing or cross-module sanitization can still produce false positives/negatives.
+- **Language coverage:** Currently supports Python, C, C++, and Rust grammars.
+- **Future work:** Add TypeScript/Go Tree-sitter grammars, inter-procedural taint tracking, and inline PR review comments via the GitHub API.
