@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ast-pr-auditor"
+version = "1.0.0"
+description = "AST-aware pull request and security auditor for Python, C/C++ and Rust"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ast-pr-auditor contributors" }]
+dependencies = [
+    "tree-sitter>=0.25,<0.27",
+    "tree-sitter-python>=0.23",
+    "tree-sitter-c>=0.23",
+    "tree-sitter-cpp>=0.23",
+    "tree-sitter-rust>=0.23",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+ast-auditor = "ast_auditor.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"ast_auditor.parser" = ["queries/*.scm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

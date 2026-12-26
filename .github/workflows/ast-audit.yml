@@ -1,0 +1,120 @@
+name: AST-Aware PR Security Audit
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: ast-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: AST-aware audit (${{ github.event_name }})
+    runs-on: ubuntu-latest
+    env:
+      # Optional: point this repository variable at an OpenAI-compatible server
+      # (for example a local llama.cpp server reachable from the runner).
+      # Leave it unset to run deterministic rules only.
+      AST_AUDITOR_LLM_URL: ${{ vars.AST_AUDITOR_LLM_URL }}
+      AST_AUDITOR_LLM_MODEL: ${{ vars.AST_AUDITOR_LLM_MODEL }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Install ast-pr-auditor
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e . --no-deps
+
+      - name: Build the AST index
+        run: ast-auditor index --repo . --format text
+
+      - name: Resolve diff range
+        id: range
+        shell: bash
+        run: |
+          base=""
+          head=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
+      - name: Audit changed code (text + SARIF + GitHub annotations)
+        id: audit
+        shell: bash
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: |
+          if [ -n "$BASE" ] && [ -n "$HEAD" ]; then
+            RANGE=(--base "$BASE" --head "$HEAD")
+            echo "Auditing range $BASE...$HEAD"
+          else
+            RANGE=(--all)
+            echo "No range available; auditing all source files"
+          fi
+          set +e
+          ast-auditor audit --repo . "${RANGE[@]}" --format text --output ast-auditor-report.txt --fail-on high
+          text_status=$?
+          cat ast-auditor-report.txt
+          ast-auditor audit --repo . "${RANGE[@]}" --format sarif --output ast-auditor.sarif --fail-on high >/dev/null
+          ast-auditor audit --repo . "${RANGE[@]}" --format github --output ast-auditor-annotations.txt --fail-on high >/dev/null
+          cat ast-auditor-annotations.txt
+          set -e
+          {
+            echo "## AST-aware audit report"
+            echo ""
+            echo '```text'
+            cat ast-auditor-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "exit-code=$text_status" >> "$GITHUB_OUTPUT"
+
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('ast-auditor.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ast-auditor.sarif
+          category: ast-auditor
+
+      - name: Upload reports as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ast-auditor-reports
+          path: |
+            ast-auditor-report.txt
+            ast-auditor.sarif
+            ast-auditor-annotations.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Enforce severity threshold
+        if: steps.audit.outputs.exit-code != '0'
+        shell: bash
+        run: |
+          echo "::error title=ast-auditor::Findings meet or exceed the --fail-on high threshold (exit code ${{ steps.audit.outputs.exit-code }})."
+          exit 1
